@@ -1,7 +1,12 @@
 -module(nova_audit_worker_SUITE).
 
--compile(export_all).
--compile(nowarn_export_all).
+-export([
+    all/0,
+    init_per_suite/1,
+    end_per_suite/1,
+    overflow_drops_newest_and_emits_telemetry/1,
+    write_error_emits_telemetry/1
+]).
 
 -include_lib("common_test/include/ct.hrl").
 
