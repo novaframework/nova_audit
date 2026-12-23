@@ -61,7 +61,7 @@ event_gets_occurred_at_assigned(_Config) ->
 
 missing_required_field_errors(_Config) ->
     try
-        nova_audit:log(suite, #{action => <<"x">>}),
+        nova_audit:log(suite, nova_audit_test_typing:ill_typed(#{action => <<"x">>})),
         ct:fail(should_have_errored)
     catch
         error:{missing_required_field, actor} -> ok

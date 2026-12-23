@@ -29,7 +29,10 @@ ensure_occurred_at(E) -> E#{occurred_at => erlang:system_time(microsecond)}.
 
 generate_uuidv7() ->
     case erlang:function_exported(jhn_uuid, gen, 1) of
-        true -> iolist_to_binary(jhn_uuid:gen(v7));
+        true ->
+            case jhn_uuid:gen(v7) of
+                UUID when is_list(UUID) -> iolist_to_binary(UUID)
+            end;
         false -> roll_our_own_uuidv7()
     end.
 
