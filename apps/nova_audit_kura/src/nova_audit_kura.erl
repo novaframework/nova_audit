@@ -55,6 +55,9 @@ start_link(Name, Opts) ->
 -doc """
 Insert `Event` as one row with a parameterised `INSERT` through
 `kura_repo_worker:query/4` on the configured repo. `metadata` is JSON-encoded.
+The insert has `ON CONFLICT (event_id) DO NOTHING`, so writing an `event_id`
+that is already stored returns `ok` and leaves the stored row alone; the
+table needs a primary key or unique index on `event_id`.
 
 Returns `ok` on insert, the error Kura returns, or `{error, kura_not_loaded}`
 if `kura_repo_worker` cannot be loaded or does not export `query/4`.

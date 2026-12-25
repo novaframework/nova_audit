@@ -58,7 +58,8 @@ start_link(Name, Opts) ->
 
 -doc """
 Insert `Event` as one row with a parameterised `INSERT` through `pgo:query/3`
-on the configured pool. `metadata` is JSON-encoded.
+on the configured pool. `metadata` is JSON-encoded. As in
+`nova_audit_kura:write/2`, an `event_id` that is already stored is ignored.
 
 Returns `ok` on insert, `{error, Reason}` on a pgo error,
 `{error, {unexpected_pgo_result, Result}}` for any other result, and
