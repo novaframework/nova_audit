@@ -25,9 +25,29 @@ the synchronous `nova_audit:log/2` path.
     max_queue :: non_neg_integer()
 }).
 
+-doc """
+Start an unregistered worker that writes events for the log `Name` by calling
+`Adapter:write(Event, AdapterState)`.
+
+Adapters start one from their own start-up and register it alongside their
+state. The mailbox bound is the log spec's `max_queue` from the `logs` app
+env, default 10000. Write errors are logged and emitted as
+`[nova_audit, write_error]` telemetry events; the worker carries on.
+""".
+-spec start_link(atom(), module(), term()) -> gen_server:start_ret().
 start_link(Name, Adapter, AdapterState) ->
     gen_server:start_link(?MODULE, {Name, Adapter, AdapterState}, []).
 
+-doc """
+Queue `Event` on `Worker`, or drop it if the worker's mailbox already holds
+`max_queue` messages.
+
+A drop emits a `[nova_audit, overflow]` telemetry event. Returns `ok` either
+way. Reading the bound is a synchronous call to the worker, so this waits
+until the worker has handled the messages already in its mailbox and exits if
+that takes longer than five seconds.
+""".
+-spec write(pid(), nova_audit:event()) -> ok.
 write(Worker, Event) ->
     Max = max_queue_for(Worker),
     case erlang:process_info(Worker, message_queue_len) of
@@ -40,6 +60,7 @@ write(Worker, Event) ->
             ok
     end.
 
+-doc false.
 init({Name, Adapter, AdapterState}) ->
     Logs = application:get_env(nova_audit, logs, #{}),
     MaxQueue =
@@ -56,14 +77,17 @@ init({Name, Adapter, AdapterState}) ->
         max_queue = MaxQueue
     }}.
 
+-doc false.
 handle_call(get_max_queue, _From, S = #state{max_queue = M, name = N}) ->
     {reply, {M, N}, S};
 handle_call(_, _, S) ->
     {reply, {error, unknown_call}, S}.
 
+-doc false.
 handle_cast(_, S) ->
     {noreply, S}.
 
+-doc false.
 handle_info(
     {nova_audit_write, Event},
     S = #state{adapter = A, adapter_state = AS, name = Name}

@@ -44,18 +44,31 @@ caller's responsibility; this library exposes raw events from `query/2,3`.
 
 -export([log/2, log_async/2, query/2, query/3]).
 
+-doc "Name of an audit log, as configured under the `logs` app env.".
 -type log_name() :: atom().
+-doc "Kind of actor that performed the action.".
 -type actor_type() :: user | service | system | anonymous.
+-doc "Who performed the action. `attributes` holds extra binary key/value pairs.".
 -type actor() :: #{
     id := binary(),
     type := actor_type(),
     attributes => #{binary() => binary()}
 }.
+-doc "What the action was performed on. `attributes` holds extra binary key/value pairs.".
 -type target() :: #{
     id := binary(),
     type := binary(),
     attributes => #{binary() => binary()}
 }.
+-doc """
+An audit event.
+
+`actor` and `action` are required. `event_id` (a UUIDv7 string),
+`occurred_at` (system time in microseconds) and `schema_version` are filled
+in by `log/2` and `log_async/2`; a caller-supplied `event_id` or
+`occurred_at` is kept, `schema_version` is always overwritten with the
+current version.
+""".
 -type event() :: #{
     actor := actor(),
     action := binary(),
@@ -68,6 +81,10 @@ caller's responsibility; this library exposes raw events from `query/2,3`.
     request_id => binary(),
     metadata => #{binary() => term()}
 }.
+-doc """
+Query filter. Every key present must match. `occurred_after` is inclusive and
+`occurred_before` exclusive, both in microseconds.
+""".
 -type filter() :: #{
     actor_id => binary(),
     action => binary(),
@@ -81,6 +98,15 @@ caller's responsibility; this library exposes raw events from `query/2,3`.
 
 -export_type([log_name/0, actor/0, target/0, event/0, filter/0]).
 
+-doc """
+Write `Event` to the log `LogName` synchronously in the calling process.
+
+Completes the event (see `t:event/0`), applies the log's `redactor` if one is
+configured, then calls the adapter's `write/2` and returns its result.
+Returns `{error, not_found}` if no log called `LogName` is running. Raises
+`{missing_required_field, actor | action}` if a required field is missing.
+Emits `[nova_audit, log, start | stop | exception]` telemetry events.
+""".
 -spec log(log_name(), event()) -> ok | {error, term()}.
 log(LogName, Event0) ->
     Event = nova_audit_event:build(Event0),
@@ -91,6 +117,21 @@ log(LogName, Event0) ->
         end)
     end).
 
+-doc """
+Queue `Event` for writing to the log `LogName` without waiting for the
+adapter.
+
+Completes and redacts the event as `log/2` does. If the `shigoto` module is
+loaded, the event is enqueued as a shigoto job on the `nova_audit` queue for
+the `nova_audit_shigoto_job` worker module and the result of
+`shigoto:enqueue/1` is returned, or `ok` if it raises. Otherwise the event is
+sent to the log's worker (see `nova_audit_worker:write/2`) and `ok` is
+returned whether or not it was queued. Neither path reports whether the event
+was written.
+
+Returns `{error, not_found}` if no log called `LogName` is running. Raises
+`{missing_required_field, actor | action}` if a required field is missing.
+""".
 -spec log_async(log_name(), event()) -> ok | {error, term()}.
 log_async(LogName, Event0) ->
     Event = nova_audit_event:build(Event0),
@@ -99,11 +140,20 @@ log_async(LogName, Event0) ->
         dispatch_async(LogName, Worker, Adapter, Redacted)
     end).
 
+-doc "Query the log `LogName` with default options. Same as `query/3` with empty options.".
 -spec query(log_name(), filter()) ->
     {ok, [event()], nova_audit_adapter:cursor()} | {error, term()}.
 query(LogName, Filter) ->
     query(LogName, Filter, #{}).
 
+-doc """
+Query the log `LogName` through its adapter's `query/3`.
+
+Events are returned as stored: redaction only happens at write time and
+access control is the caller's responsibility. Returns `{error, not_found}` if no log called `LogName` is
+running. Emits `[nova_audit, query, start | stop | exception]` telemetry
+events.
+""".
 -spec query(log_name(), filter(), nova_audit_adapter:query_opts()) ->
     {ok, [event()], nova_audit_adapter:cursor()} | {error, term()}.
 query(LogName, Filter, Opts) ->

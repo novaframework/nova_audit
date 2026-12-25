@@ -44,9 +44,17 @@ enforcement closes the gap.
     table :: binary()
 }).
 
+-doc false.
 start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
+-doc """
+Insert `Event` as one row by calling `kura_repo:insert(Repo, Table, Row)`.
+
+Returns that call's result unchanged, or `{error, kura_not_loaded}` if
+`kura_repo:insert/3` is not exported by a loaded module.
+""".
+-spec write(nova_audit:event(), #handle{}) -> ok | {error, term()}.
 write(Event, #handle{repo = Repo, table = Table}) ->
     Row = event_to_row(Event),
     case erlang:function_exported(kura_repo, insert, 3) of
@@ -56,6 +64,16 @@ write(Event, #handle{repo = Repo, table = Table}) ->
             {error, kura_not_loaded}
     end.
 
+-doc """
+Query by calling `kura_query:query(Repo, Table, Conditions, Limit)`.
+
+Filter keys become equality or range conditions; `limit` defaults to 100 and
+`cursor` is ignored. Returns that call's result unchanged, or
+`{error, kura_not_loaded}` if `kura_query:query/4` is not exported by a loaded
+module.
+""".
+-spec query(nova_audit:filter(), nova_audit_adapter:query_opts(), #handle{}) ->
+    {ok, [nova_audit:event()], nova_audit_adapter:cursor()} | {error, term()}.
 query(Filter, Opts, #handle{repo = Repo, table = Table}) ->
     case erlang:function_exported(kura_query, query, 4) of
         true ->
@@ -66,6 +84,7 @@ query(Filter, Opts, #handle{repo = Repo, table = Table}) ->
             {error, kura_not_loaded}
     end.
 
+-doc false.
 init({Name, Opts}) ->
     Repo = maps:get(repo, Opts, default),
     Table = to_binary(maps:get(table, Opts, audit_events)),
@@ -74,14 +93,26 @@ init({Name, Opts}) ->
     ok = nova_audit_registry:register(Name, ?MODULE, Handle, Worker),
     {ok, #state{name = Name, handle = Handle}}.
 
+-doc false.
 handle_call(_, _, S) -> {reply, {error, unknown_call}, S}.
+-doc false.
 handle_cast(_, S) -> {noreply, S}.
+-doc false.
 handle_info(_, S) -> {noreply, S}.
 
+-doc "Same as `hardening_sql/1` for the table `audit_events`.".
 -spec hardening_sql() -> {ok, [binary()]}.
 hardening_sql() ->
     hardening_sql(<<"audit_events">>).
 
+-doc """
+SQL that revokes `UPDATE` and `DELETE` on `Table` from `PUBLIC`.
+
+Returns three binaries: the `REVOKE ... FROM PUBLIC;` statement followed by
+two `--` comment lines showing the per-role form to adapt. `Table` is
+interpolated into the SQL unescaped, so pass a trusted identifier. Run the
+statement with admin credentials, not as the application role.
+""".
 -spec hardening_sql(binary()) -> {ok, [binary()]}.
 hardening_sql(Table) ->
     {ok, [
@@ -90,6 +121,11 @@ hardening_sql(Table) ->
         <<"-- REVOKE UPDATE, DELETE ON ", Table/binary, " FROM your_app_role;">>
     ]}.
 
+-doc """
+Recommended Postgres DDL for the audit table: `CREATE TABLE IF NOT EXISTS
+audit_events` plus indexes on `occurred_at`, `actor_id`, `action`,
+`target_id` and `request_id`. The table name is fixed at `audit_events`.
+""".
 -spec schema_sql() -> binary().
 schema_sql() ->
     <<

@@ -52,9 +52,19 @@ both write and read paths.
     table :: binary()
 }).
 
+-doc false.
 start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
+-doc """
+Insert `Event` as one row with a parameterised `INSERT` through `pgo:query/3`
+on the configured pool. `metadata` is JSON-encoded.
+
+Returns `ok` on insert, `{error, Reason}` on a pgo error,
+`{error, {unexpected_pgo_result, Result}}` for any other result, and
+`{error, pgo_not_loaded}` if `pgo:query/3` is not exported by a loaded module.
+""".
+-spec write(nova_audit:event(), #handle{}) -> ok | {error, term()}.
 write(Event, #handle{pool = Pool, table = Table}) ->
     SQL = <<
         "INSERT INTO ", Table/binary,
@@ -74,6 +84,19 @@ write(Event, #handle{pool = Pool, table = Table}) ->
             {error, pgo_not_loaded}
     end.
 
+-doc """
+Select events matching `Filter`, ordered by `occurred_at`, through
+`pgo:query/3`.
+
+`limit` defaults to 100. The returned cursor is the last event's
+`occurred_at` as a binary when a full page came back, otherwise `done`;
+passing it back selects rows with a strictly later `occurred_at`, so rows that
+share the boundary timestamp are skipped. Rows are converted back to
+`t:nova_audit:event/0` maps, with null columns left out. Errors are reported
+as in `write/2`.
+""".
+-spec query(nova_audit:filter(), nova_audit_adapter:query_opts(), #handle{}) ->
+    {ok, [nova_audit:event()], nova_audit_adapter:cursor()} | {error, term()}.
 query(Filter, Opts, #handle{pool = Pool, table = Table}) ->
     Limit = maps:get(limit, Opts, 100),
     {Where, Params} = filter_to_where(Filter),
@@ -107,6 +130,7 @@ query(Filter, Opts, #handle{pool = Pool, table = Table}) ->
             {error, pgo_not_loaded}
     end.
 
+-doc false.
 init({Name, Opts}) ->
     Pool = maps:get(pool, Opts, default),
     Table = to_binary(maps:get(table, Opts, <<"audit_events">>)),
@@ -115,14 +139,26 @@ init({Name, Opts}) ->
     ok = nova_audit_registry:register(Name, ?MODULE, Handle, Worker),
     {ok, #state{name = Name, handle = Handle}}.
 
+-doc false.
 handle_call(_, _, S) -> {reply, {error, unknown_call}, S}.
+-doc false.
 handle_cast(_, S) -> {noreply, S}.
+-doc false.
 handle_info(_, S) -> {noreply, S}.
 
+-doc "Same as `hardening_sql/1` for the table `audit_events`.".
 -spec hardening_sql() -> {ok, [binary()]}.
 hardening_sql() ->
     hardening_sql(<<"audit_events">>).
 
+-doc """
+SQL that revokes `UPDATE` and `DELETE` on `Table` from `PUBLIC`.
+
+Returns three binaries: the `REVOKE ... FROM PUBLIC;` statement followed by
+two `--` comment lines showing the per-role form to adapt. `Table` is
+interpolated into the SQL unescaped, so pass a trusted identifier. Run the
+statement with admin credentials, not as the application role.
+""".
 -spec hardening_sql(binary()) -> {ok, [binary()]}.
 hardening_sql(Table) ->
     {ok, [
@@ -131,6 +167,7 @@ hardening_sql(Table) ->
         <<"-- REVOKE UPDATE, DELETE ON ", Table/binary, " FROM your_app_role;">>
     ]}.
 
+-doc "Same DDL as `nova_audit_kura:schema_sql/0`, which it calls.".
 -spec schema_sql() -> binary().
 schema_sql() ->
     nova_audit_kura:schema_sql().
