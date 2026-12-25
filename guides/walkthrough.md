@@ -56,7 +56,7 @@ Two logs:
 
 You can have more. A common split is `app_events` for domain actions,
 `access_log` for HTTP access patterns, `admin_log` for privileged
-operations (with stricter `mode => sync`).
+operations (written with `log/2`, so each write blocks until stored).
 
 ## 2. Apply the schema
 

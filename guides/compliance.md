@@ -62,6 +62,7 @@ auditor for the specifics of your environment.
    prevent UPDATE and DELETE from the application role.
 2. Ship audit-table backups to immutable storage (S3 Object Lock, etc.).
 3. Monitor `[nova_audit, overflow]` telemetry — if it fires, increase
-   `max_queue` or switch the log to `mode => sync` for must-land events.
+   `max_queue` or write must-land events with `log/2` instead of
+   `log_async/2`.
 4. Monitor `[nova_audit, write_error]` — adapter write failures should
    page someone.

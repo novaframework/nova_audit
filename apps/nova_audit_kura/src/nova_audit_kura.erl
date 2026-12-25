@@ -28,8 +28,8 @@ role. The audit log is append-only by API contract; database-level
 enforcement closes the gap.
 
 ```erlang
-{ok, [Statement]} = nova_audit_kura:hardening_sql(),
-%% Apply Statement with admin credentials, not from the application.
+{ok, [Revoke | _PerRoleExample]} = nova_audit_kura:hardening_sql(),
+%% Apply Revoke with admin credentials, not from the application.
 ```
 """.
 
