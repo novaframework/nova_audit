@@ -18,11 +18,13 @@ the synchronous `nova_audit:log/2` path.
 
 -define(DEFAULT_MAX_QUEUE, 10_000).
 
+-define(NAME_KEY, nova_audit_worker_name).
+-define(MAX_KEY, nova_audit_worker_max_queue).
+
 -record(state, {
     name :: atom(),
     adapter :: module(),
-    adapter_state :: term(),
-    max_queue :: non_neg_integer()
+    adapter_state :: term()
 }).
 
 -doc """
@@ -43,22 +45,21 @@ Queue `Event` on `Worker`, or drop it if the worker's mailbox already holds
 `max_queue` messages.
 
 A drop emits a `[nova_audit, overflow]` telemetry event. Returns `ok` either
-way. Reading the bound is a synchronous call to the worker, so this waits
-until the worker has handled the messages already in its mailbox and exits if
-that takes longer than five seconds.
+way. The bound is read with `erlang:process_info/2`, so this never waits on
+the worker.
 """.
 -spec write(pid(), nova_audit:event()) -> ok.
 write(Worker, Event) ->
-    Max = max_queue_for(Worker),
-    case erlang:process_info(Worker, message_queue_len) of
-        {message_queue_len, N} when N >= Max ->
-            {message_queue_len, _} = {message_queue_len, N},
-            overflow(Worker),
-            ok;
+    Info = erlang:process_info(Worker, [
+        message_queue_len, {dictionary, ?MAX_KEY}, {dictionary, ?NAME_KEY}
+    ]),
+    case Info of
+        [{message_queue_len, N}, {_, Max}, {_, Name}] when is_integer(Max), N >= Max ->
+            nova_audit_telemetry:overflow(Name);
         _ ->
-            Worker ! {nova_audit_write, Event},
-            ok
-    end.
+            Worker ! {nova_audit_write, Event}
+    end,
+    ok.
 
 -doc false.
 init({Name, Adapter, AdapterState}) ->
@@ -68,18 +69,11 @@ init({Name, Adapter, AdapterState}) ->
             #{max_queue := M} -> M;
             _ -> ?DEFAULT_MAX_QUEUE
         end,
-    erlang:put(nova_audit_worker_name, Name),
-    erlang:put(nova_audit_worker_max_queue, MaxQueue),
-    {ok, #state{
-        name = Name,
-        adapter = Adapter,
-        adapter_state = AdapterState,
-        max_queue = MaxQueue
-    }}.
+    erlang:put(?NAME_KEY, Name),
+    erlang:put(?MAX_KEY, MaxQueue),
+    {ok, #state{name = Name, adapter = Adapter, adapter_state = AdapterState}}.
 
 -doc false.
-handle_call(get_max_queue, _From, S = #state{max_queue = M, name = N}) ->
-    {reply, {M, N}, S};
 handle_call(_, _, S) ->
     {reply, {error, unknown_call}, S}.
 
@@ -99,13 +93,3 @@ handle_info(
     {noreply, S};
 handle_info(_, S) ->
     {noreply, S}.
-
-%% Internal
-
-max_queue_for(Worker) ->
-    {M, _Name} = gen_server:call(Worker, get_max_queue),
-    M.
-
-overflow(Worker) ->
-    {_M, Name} = gen_server:call(Worker, get_max_queue),
-    nova_audit_telemetry:overflow(Name).
