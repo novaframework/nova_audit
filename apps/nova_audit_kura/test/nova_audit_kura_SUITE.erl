@@ -1,7 +1,12 @@
 -module(nova_audit_kura_SUITE).
 
--compile(export_all).
--compile(nowarn_export_all).
+-export([all/0, init_per_suite/1, end_per_suite/1]).
+-export([
+    write_returns_error_without_kura/1,
+    write_inserts_through_kura/1,
+    query_returns_events_and_cursor/1,
+    query_returns_kura_error/1
+]).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("stdlib/include/assert.hrl").

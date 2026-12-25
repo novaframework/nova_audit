@@ -1,7 +1,16 @@
 -module(nova_audit_pgo_SUITE).
 
--compile(export_all).
--compile(nowarn_export_all).
+-export([all/0, init_per_suite/1, end_per_suite/1]).
+-export([
+    write_returns_error_when_pgo_not_loaded/1,
+    query_returns_error_when_pgo_not_loaded/1,
+    hardening_sql_returns_revoke_statements/1,
+    schema_sql_returns_create_table/1,
+    starts_via_supervisor/1,
+    cursor_keeps_rows_with_equal_timestamps/1,
+    invalid_cursor_returns_error/1,
+    write_loads_pgo_from_code_path/1
+]).
 
 -include_lib("common_test/include/ct.hrl").
 
