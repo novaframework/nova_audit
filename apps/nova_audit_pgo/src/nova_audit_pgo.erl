@@ -62,12 +62,13 @@ on the configured pool. `metadata` is JSON-encoded.
 
 Returns `ok` on insert, `{error, Reason}` on a pgo error,
 `{error, {unexpected_pgo_result, Result}}` for any other result, and
-`{error, pgo_not_loaded}` if `pgo:query/3` is not exported by a loaded module.
+`{error, pgo_not_loaded}` if the `pgo` module cannot be loaded or does not
+export `query/3`.
 """.
 -spec write(nova_audit:event(), #handle{}) -> ok | {error, term()}.
 write(Event, #handle{pool = Pool, table = Table}) ->
     {SQL, Params} = nova_audit_sql:insert(Table, Event),
-    case erlang:function_exported(pgo, query, 3) of
+    case pgo_available() of
         true ->
             case apply(pgo, query, [SQL, Params, #{pool => Pool}]) of
                 #{command := insert} -> ok;
@@ -99,7 +100,7 @@ query(Filter, Opts, #handle{pool = Pool, table = Table}) ->
     end.
 
 select(Pool, SQL, Params, Opts) ->
-    case erlang:function_exported(pgo, query, 3) of
+    case pgo_available() of
         true ->
             case apply(pgo, query, [SQL, Params, #{pool => Pool}]) of
                 #{rows := Rows} ->
@@ -156,6 +157,12 @@ schema_sql() ->
     nova_audit_kura:schema_sql().
 
 %% Internal
+
+pgo_available() ->
+    case code:ensure_loaded(pgo) of
+        {module, pgo} -> erlang:function_exported(pgo, query, 3);
+        {error, _} -> false
+    end.
 
 to_binary(B) when is_binary(B) -> B;
 to_binary(A) when is_atom(A) -> atom_to_binary(A).

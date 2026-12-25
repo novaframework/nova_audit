@@ -13,7 +13,8 @@ all() ->
         schema_sql_returns_create_table,
         starts_via_supervisor,
         cursor_keeps_rows_with_equal_timestamps,
-        invalid_cursor_returns_error
+        invalid_cursor_returns_error,
+        write_loads_pgo_from_code_path
     ].
 
 init_per_suite(Config) ->
@@ -53,8 +54,8 @@ sample_event() ->
         action => <<"x">>
     }.
 
-cursor_keeps_rows_with_equal_timestamps(_Config) ->
-    with_fake_pgo(fun() ->
+cursor_keeps_rows_with_equal_timestamps(Config) ->
+    with_fake_pgo(Config, fun() ->
         persistent_term:put(nova_audit_fake_pgo_reply, #{rows => [row(~"id-a"), row(~"id-b")]}),
         {ok, [_, _], Cursor} = nova_audit:query(pgo_suite, #{}, #{limit => 2}),
         flush_queries(),
@@ -69,22 +70,51 @@ cursor_keeps_rows_with_equal_timestamps(_Config) ->
         end
     end).
 
-invalid_cursor_returns_error(_Config) ->
-    with_fake_pgo(fun() ->
+invalid_cursor_returns_error(Config) ->
+    with_fake_pgo(Config, fun() ->
         persistent_term:put(nova_audit_fake_pgo_reply, #{rows => []}),
         {error, invalid_cursor} = nova_audit:query(pgo_suite, #{}, #{cursor => ~"nope"})
     end).
 
-with_fake_pgo(Fun) ->
-    {module, pgo} = code:ensure_loaded(pgo),
+write_loads_pgo_from_code_path(Config) ->
+    with_fake_pgo(Config, fun() ->
+        false = code:is_loaded(pgo),
+        persistent_term:put(nova_audit_fake_pgo_reply, #{command => insert}),
+        ok = nova_audit:log(pgo_suite, sample_event())
+    end).
+
+with_fake_pgo(Config, Fun) ->
+    Dir = filename:join(?config(priv_dir, Config), "fake_pgo"),
+    ok = filelib:ensure_path(Dir),
+    {ok, pgo, Bin} = compile:forms(fake_pgo_forms()),
+    ok = file:write_file(filename:join(Dir, "pgo.beam"), Bin),
+    true = code:add_patha(Dir),
     try
         Fun()
     after
         _ = persistent_term:erase(nova_audit_fake_pgo_reply),
         code:purge(pgo),
         code:delete(pgo),
+        code:purge(pgo),
+        true = code:del_path(Dir),
         flush_queries()
     end.
+
+fake_pgo_forms() ->
+    [
+        form("-module(pgo)."),
+        form("-export([query/3])."),
+        form(
+            "query(SQL, Params, _Opts) ->\n"
+            "    self() ! {pgo_query, SQL, Params},\n"
+            "    persistent_term:get(nova_audit_fake_pgo_reply)."
+        )
+    ].
+
+form(Source) ->
+    {ok, Tokens, _} = erl_scan:string(Source),
+    {ok, Form} = erl_parse:parse_form(Tokens),
+    Form.
 
 flush_queries() ->
     receive
