@@ -85,23 +85,29 @@ write(Event, #handle{pool = Pool, table = Table}) ->
     end.
 
 -doc """
-Select events matching `Filter`, ordered by `occurred_at`, through
-`pgo:query/3`.
+Select events matching `Filter`, ordered by `occurred_at` then `event_id`,
+through `pgo:query/3`.
 
-`limit` defaults to 100. The returned cursor is the last event's
-`occurred_at` as a binary when a full page came back, otherwise `done`;
-passing it back selects rows with a strictly later `occurred_at`, so rows that
-share the boundary timestamp are skipped. Rows are converted back to
-`t:nova_audit:event/0` maps, with null columns left out. Errors are reported
-as in `write/2`.
+`limit` defaults to 100. The returned cursor encodes the last event's
+`occurred_at` and `event_id` when a full page came back, otherwise `done`;
+passing it back selects the rows after that pair, so rows sharing a timestamp
+are neither skipped nor repeated. A cursor that does not decode returns
+`{error, invalid_cursor}`. Rows are converted back to `t:nova_audit:event/0`
+maps, with null columns left out. Other errors are reported as in
+`write/2`.
 """.
 -spec query(nova_audit:filter(), nova_audit_adapter:query_opts(), #handle{}) ->
     {ok, [nova_audit:event()], nova_audit_adapter:cursor()} | {error, term()}.
-query(Filter, Opts, #handle{pool = Pool, table = Table}) ->
-    Limit = maps:get(limit, Opts, 100),
+query(Filter, Opts, #handle{} = Handle) ->
     {Where, Params} = filter_to_where(Filter),
-    Cursor = maps:get(cursor, Opts, undefined),
-    {CursorClause, Params2} = cursor_clause(Cursor, Where, Params),
+    case cursor_clause(maps:get(cursor, Opts, undefined), Where, Params) of
+        {ok, CursorClause, Params2} ->
+            select(Handle, maps:get(limit, Opts, 100), Where, CursorClause, Params2);
+        {error, _} = Err ->
+            Err
+    end.
+
+select(#handle{pool = Pool, table = Table}, Limit, Where, CursorClause, Params2) ->
     SQL = iolist_to_binary([
         <<
             "SELECT event_id, schema_version, occurred_at, actor_type, actor_id, "
@@ -111,7 +117,7 @@ query(Filter, Opts, #handle{pool = Pool, table = Table}) ->
         Table,
         Where,
         CursorClause,
-        <<" ORDER BY occurred_at LIMIT $">>,
+        <<" ORDER BY occurred_at, event_id LIMIT $">>,
         integer_to_binary(length(Params2) + 1)
     ]),
     AllParams = Params2 ++ [Limit],
@@ -235,23 +241,53 @@ filter_to_where(Filter) ->
 clause(Field, N) ->
     <<Field/binary, " = $", (integer_to_binary(N))/binary>>.
 
-cursor_clause(undefined, _Where, Params) -> {<<>>, Params};
-cursor_clause(done, _Where, Params) -> {<<>>, Params};
-cursor_clause(Cursor, Where, Params) when is_binary(Cursor) ->
-    Connector =
-        case Where of
-            <<>> -> <<" WHERE ">>;
-            _ -> <<" AND ">>
-        end,
-    N = length(Params) + 1,
-    {<<Connector/binary, "occurred_at > $", (integer_to_binary(N))/binary>>,
-        Params ++ [binary_to_integer(Cursor)]}.
+cursor_clause(undefined, _Where, Params) ->
+    {ok, <<>>, Params};
+cursor_clause(done, _Where, Params) ->
+    {ok, <<>>, Params};
+cursor_clause(Cursor, Where, Params) ->
+    case decode_cursor(Cursor) of
+        {ok, At, Id} ->
+            Connector =
+                case Where of
+                    <<>> -> <<" WHERE ">>;
+                    _ -> <<" AND ">>
+                end,
+            N = length(Params) + 1,
+            Clause = iolist_to_binary([
+                Connector,
+                <<"(occurred_at, event_id) > ($">>,
+                integer_to_binary(N),
+                <<", $">>,
+                integer_to_binary(N + 1),
+                <<")">>
+            ]),
+            {ok, Clause, Params ++ [At, Id]};
+        error ->
+            {error, invalid_cursor}
+    end.
 
-next_cursor([], _) -> done;
-next_cursor(Events, Limit) when length(Events) < Limit -> done;
+decode_cursor(Cursor) when is_binary(Cursor) ->
+    case binary:split(Cursor, <<",">>) of
+        [At, Id] when Id =/= <<>> ->
+            try
+                {ok, binary_to_integer(At), Id}
+            catch
+                error:badarg -> error
+            end;
+        _ ->
+            error
+    end;
+decode_cursor(_) ->
+    error.
+
+next_cursor([], _) ->
+    done;
+next_cursor(Events, Limit) when length(Events) < Limit ->
+    done;
 next_cursor(Events, _) ->
-    Last = lists:last(Events),
-    integer_to_binary(maps:get(occurred_at, Last)).
+    #{occurred_at := At, event_id := Id} = lists:last(Events),
+    <<(integer_to_binary(At))/binary, ",", Id/binary>>.
 
 row_to_event(
     {EventId, SchemaVersion, OccurredAt, ActorType, ActorId, Action,
