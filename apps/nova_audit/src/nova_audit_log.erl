@@ -2,7 +2,8 @@
 -moduledoc """
 OTP-logger adapter for `nova_audit`.
 
-Writes events as structured JSON via `logger:log/3` at a configurable level.
+Writes events as a structured report via `logger:log/2` at a configurable
+level.
 Useful for dev environments and deployments without a database. Does NOT
 support `query/3` — events are not retained for read-back.
 
