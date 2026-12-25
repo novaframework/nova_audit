@@ -200,10 +200,14 @@ row_to_event([
     Base3 = maybe_put(source, nullable(Source), Base2),
     maybe_put(request_id, nullable(RequestId), Base3).
 
-actor_from_row(Type, Id) when is_binary(Type) ->
-    #{type => binary_to_atom(Type), id => Id};
-actor_from_row(Type, Id) when is_atom(Type) ->
-    #{type => Type, id => Id}.
+actor_from_row(Type, Id) ->
+    #{type => actor_type(Type), id => Id}.
+
+actor_type(~"user") -> user;
+actor_type(~"service") -> service;
+actor_type(~"system") -> system;
+actor_type(~"anonymous") -> anonymous;
+actor_type(Type) -> Type.
 
 target_from_row(null, _) -> undefined;
 target_from_row(_, null) -> undefined;

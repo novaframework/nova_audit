@@ -88,7 +88,9 @@ through `pgo:query/3`.
 passing it back selects the rows after that pair, so rows sharing a timestamp
 are neither skipped nor repeated. A cursor that does not decode returns
 `{error, invalid_cursor}`. Rows are converted back to `t:nova_audit:event/0`
-maps, with null columns left out. Other errors are reported as in
+maps, with null columns left out; an `actor_type` other than the four
+`t:nova_audit:actor_type/0` values stays a binary rather than becoming an
+atom. Other errors are reported as in
 `write/2`.
 """.
 -spec query(nova_audit:filter(), nova_audit_adapter:query_opts(), #handle{}) ->
