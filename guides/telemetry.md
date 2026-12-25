@@ -37,7 +37,5 @@ telemetry:attach(
 ).
 ```
 
-If overflow is frequent, increase the log's `max_queue`, switch to
-`log/2` (sync) for must-land events, or install `shigoto` so async
-events route through a durable job queue instead of the in-process
-worker.
+If overflow is frequent, increase the log's `max_queue` or switch to
+`log/2` (sync) for must-land events.

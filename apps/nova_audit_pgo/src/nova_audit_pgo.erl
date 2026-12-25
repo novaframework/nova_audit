@@ -62,18 +62,13 @@ on the configured pool. `metadata` is JSON-encoded.
 
 Returns `ok` on insert, `{error, Reason}` on a pgo error,
 `{error, {unexpected_pgo_result, Result}}` for any other result, and
-`{error, pgo_not_loaded}` if `pgo:query/3` is not exported by a loaded module.
+`{error, pgo_not_loaded}` if the `pgo` module cannot be loaded or does not
+export `query/3`.
 """.
 -spec write(nova_audit:event(), #handle{}) -> ok | {error, term()}.
 write(Event, #handle{pool = Pool, table = Table}) ->
-    SQL = <<
-        "INSERT INTO ", Table/binary,
-        " (event_id, schema_version, occurred_at, actor_type, actor_id, "
-        " action, target_type, target_id, outcome, source, request_id, metadata) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)"
-    >>,
-    Params = event_to_params(Event),
-    case erlang:function_exported(pgo, query, 3) of
+    {SQL, Params} = nova_audit_sql:insert(Table, Event),
+    case pgo_available() of
         true ->
             case apply(pgo, query, [SQL, Params, #{pool => Pool}]) of
                 #{command := insert} -> ok;
@@ -85,42 +80,33 @@ write(Event, #handle{pool = Pool, table = Table}) ->
     end.
 
 -doc """
-Select events matching `Filter`, ordered by `occurred_at`, through
-`pgo:query/3`.
+Select events matching `Filter`, ordered by `occurred_at` then `event_id`,
+through `pgo:query/3`.
 
-`limit` defaults to 100. The returned cursor is the last event's
-`occurred_at` as a binary when a full page came back, otherwise `done`;
-passing it back selects rows with a strictly later `occurred_at`, so rows that
-share the boundary timestamp are skipped. Rows are converted back to
-`t:nova_audit:event/0` maps, with null columns left out. Errors are reported
-as in `write/2`.
+`limit` defaults to 100. The returned cursor encodes the last event's
+`occurred_at` and `event_id` when a full page came back, otherwise `done`;
+passing it back selects the rows after that pair, so rows sharing a timestamp
+are neither skipped nor repeated. A cursor that does not decode returns
+`{error, invalid_cursor}`. Rows are converted back to `t:nova_audit:event/0`
+maps, with null columns left out; an `actor_type` other than the four
+`t:nova_audit:actor_type/0` values stays a binary rather than becoming an
+atom. Other errors are reported as in
+`write/2`.
 """.
 -spec query(nova_audit:filter(), nova_audit_adapter:query_opts(), #handle{}) ->
     {ok, [nova_audit:event()], nova_audit_adapter:cursor()} | {error, term()}.
 query(Filter, Opts, #handle{pool = Pool, table = Table}) ->
-    Limit = maps:get(limit, Opts, 100),
-    {Where, Params} = filter_to_where(Filter),
-    Cursor = maps:get(cursor, Opts, undefined),
-    {CursorClause, Params2} = cursor_clause(Cursor, Where, Params),
-    SQL = iolist_to_binary([
-        <<
-            "SELECT event_id, schema_version, occurred_at, actor_type, actor_id, "
-            " action, target_type, target_id, outcome, source, request_id, metadata "
-            "FROM "
-        >>,
-        Table,
-        Where,
-        CursorClause,
-        <<" ORDER BY occurred_at LIMIT $">>,
-        integer_to_binary(length(Params2) + 1)
-    ]),
-    AllParams = Params2 ++ [Limit],
-    case erlang:function_exported(pgo, query, 3) of
+    case nova_audit_sql:select(Table, Filter, Opts) of
+        {ok, SQL, Params} -> select(Pool, SQL, Params, Opts);
+        {error, _} = Err -> Err
+    end.
+
+select(Pool, SQL, Params, Opts) ->
+    case pgo_available() of
         true ->
-            case apply(pgo, query, [SQL, AllParams, #{pool => Pool}]) of
+            case apply(pgo, query, [SQL, Params, #{pool => Pool}]) of
                 #{rows := Rows} ->
-                    Events = [row_to_event(R) || R <- Rows],
-                    {ok, Events, next_cursor(Events, Limit)};
+                    nova_audit_sql:page([tuple_to_list(R) || R <- Rows], Opts);
                 #{error := Reason} ->
                     {error, Reason};
                 Other ->
@@ -174,130 +160,10 @@ schema_sql() ->
 
 %% Internal
 
-event_to_params(Event) ->
-    Actor = maps:get(actor, Event),
-    Target = maps:get(target, Event, undefined),
-    [
-        maps:get(event_id, Event),
-        maps:get(schema_version, Event, 1),
-        maps:get(occurred_at, Event),
-        atom_to_binary(maps:get(type, Actor)),
-        maps:get(id, Actor),
-        maps:get(action, Event),
-        target_field(Target, type),
-        target_field(Target, id),
-        outcome_to_binary(maps:get(outcome, Event, undefined)),
-        maps:get(source, Event, null),
-        maps:get(request_id, Event, null),
-        iolist_to_binary(json:encode(maps:get(metadata, Event, #{})))
-    ].
-
-target_field(undefined, _) -> null;
-target_field(T, F) -> maps:get(F, T, null).
-
-outcome_to_binary(undefined) -> null;
-outcome_to_binary(A) when is_atom(A) -> atom_to_binary(A).
-
-filter_to_where(Filter) ->
-    {Clauses, Params, _N} = maps:fold(
-        fun
-            (actor_id, V, {Cs, Ps, N}) ->
-                {[clause(<<"actor_id">>, N) | Cs], [V | Ps], N + 1};
-            (action, V, {Cs, Ps, N}) ->
-                {[clause(<<"action">>, N) | Cs], [V | Ps], N + 1};
-            (outcome, V, {Cs, Ps, N}) ->
-                {[clause(<<"outcome">>, N) | Cs], [atom_to_binary(V) | Ps], N + 1};
-            (target_id, V, {Cs, Ps, N}) ->
-                {[clause(<<"target_id">>, N) | Cs], [V | Ps], N + 1};
-            (target_type, V, {Cs, Ps, N}) ->
-                {[clause(<<"target_type">>, N) | Cs], [V | Ps], N + 1};
-            (request_id, V, {Cs, Ps, N}) ->
-                {[clause(<<"request_id">>, N) | Cs], [V | Ps], N + 1};
-            (occurred_after, V, {Cs, Ps, N}) ->
-                C = <<"occurred_at >= $", (integer_to_binary(N))/binary>>,
-                {[C | Cs], [V | Ps], N + 1};
-            (occurred_before, V, {Cs, Ps, N}) ->
-                C = <<"occurred_at < $", (integer_to_binary(N))/binary>>,
-                {[C | Cs], [V | Ps], N + 1};
-            (_, _, Acc) ->
-                Acc
-        end,
-        {[], [], 1},
-        Filter
-    ),
-    case Clauses of
-        [] -> {<<>>, []};
-        _ ->
-            Joined = lists:join(<<" AND ">>, lists:reverse(Clauses)),
-            {iolist_to_binary([<<" WHERE ">> | Joined]), lists:reverse(Params)}
-    end.
-
-clause(Field, N) ->
-    <<Field/binary, " = $", (integer_to_binary(N))/binary>>.
-
-cursor_clause(undefined, _Where, Params) -> {<<>>, Params};
-cursor_clause(done, _Where, Params) -> {<<>>, Params};
-cursor_clause(Cursor, Where, Params) when is_binary(Cursor) ->
-    Connector =
-        case Where of
-            <<>> -> <<" WHERE ">>;
-            _ -> <<" AND ">>
-        end,
-    N = length(Params) + 1,
-    {<<Connector/binary, "occurred_at > $", (integer_to_binary(N))/binary>>,
-        Params ++ [binary_to_integer(Cursor)]}.
-
-next_cursor([], _) -> done;
-next_cursor(Events, Limit) when length(Events) < Limit -> done;
-next_cursor(Events, _) ->
-    Last = lists:last(Events),
-    integer_to_binary(maps:get(occurred_at, Last)).
-
-row_to_event(
-    {EventId, SchemaVersion, OccurredAt, ActorType, ActorId, Action,
-     TargetType, TargetId, Outcome, Source, RequestId, Metadata}
-) ->
-    Base = #{
-        event_id => EventId,
-        schema_version => SchemaVersion,
-        occurred_at => OccurredAt,
-        actor => actor_from_row(ActorType, ActorId),
-        action => Action,
-        metadata => decode_metadata(Metadata)
-    },
-    Base1 = maybe_put(target, target_from_row(TargetType, TargetId), Base),
-    Base2 = maybe_put(outcome, outcome_from_row(Outcome), Base1),
-    Base3 = maybe_put(source, nullable(Source), Base2),
-    maybe_put(request_id, nullable(RequestId), Base3).
-
-actor_from_row(Type, Id) when is_binary(Type) ->
-    #{type => binary_to_atom(Type), id => Id};
-actor_from_row(Type, Id) when is_atom(Type) ->
-    #{type => Type, id => Id}.
-
-target_from_row(null, _) -> undefined;
-target_from_row(_, null) -> undefined;
-target_from_row(Type, Id) -> #{type => Type, id => Id}.
-
-outcome_from_row(null) -> undefined;
-outcome_from_row(<<"success">>) -> success;
-outcome_from_row(<<"failure">>) -> failure;
-outcome_from_row(O) -> O.
-
-nullable(null) -> undefined;
-nullable(V) -> V.
-
-maybe_put(_K, undefined, M) -> M;
-maybe_put(K, V, M) -> M#{K => V}.
-
-decode_metadata(null) -> #{};
-decode_metadata(M) when is_map(M) -> M;
-decode_metadata(B) when is_binary(B) ->
-    try json:decode(B) of
-        M when is_map(M) -> M;
-        _ -> #{}
-    catch
-        _:_ -> #{}
+pgo_available() ->
+    case code:ensure_loaded(pgo) of
+        {module, pgo} -> erlang:function_exported(pgo, query, 3);
+        {error, _} -> false
     end.
 
 to_binary(B) when is_binary(B) -> B;

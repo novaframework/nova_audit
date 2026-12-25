@@ -144,14 +144,10 @@ or more events. The dropped events are gone — by API contract.
    ```
    Restart the log: `nova_audit_sup:stop_log(app_events)` then start
    again. (No hot config in v0.1.)
-2. **Install `shigoto`.** Async events route through a durable job queue
-   instead of the in-process worker. Events survive node restarts and
-   benefit from `shigoto`'s retry semantics. No code change in the
-   audit call sites.
-3. **Move must-land events to `log/2` (sync).** Failed logins, admin
+2. **Move must-land events to `log/2` (sync).** Failed logins, admin
    deletes, GDPR-relevant writes. These now block the caller but cannot
    drop. The hot path stays async.
-4. **Audit your throughput.** If you're emitting 10_000 audit events
+3. **Audit your throughput.** If you're emitting 10_000 audit events
    per second from a single node, the issue is probably upstream: are
    you logging every cache hit? Every health check? Every `GET /static/*`?
    Tighten the call sites.
@@ -401,8 +397,7 @@ shape forever — that's what append-only means.
    wrap them in a circuit breaker via `seki` and degrade gracefully
    (acceptable for some compliance frameworks, not all — check before
    shipping the toggle).
-3. Drain any pending shigoto jobs before declaring recovery; check
-   the worker queues are empty before unsuppressing alerts.
+3. Check the worker queues are empty before unsuppressing alerts.
 4. Run a sample query against `audit_events` to confirm read path is
    healthy.
 5. Post-incident: pull `request_id`s from the incident and trace the

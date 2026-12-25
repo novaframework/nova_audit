@@ -121,13 +121,9 @@ log(LogName, Event0) ->
 Queue `Event` for writing to the log `LogName` without waiting for the
 adapter.
 
-Completes and redacts the event as `log/2` does. If the `shigoto` module is
-loaded, the event is enqueued as a shigoto job on the `nova_audit` queue for
-the `nova_audit_shigoto_job` worker module and the result of
-`shigoto:enqueue/1` is returned, or `ok` if it raises. Otherwise the event is
-sent to the log's worker (see `nova_audit_worker:write/2`) and `ok` is
-returned whether or not it was queued. Neither path reports whether the event
-was written.
+Completes and redacts the event as `log/2` does, then sends it to the log's
+worker (see `nova_audit_worker:write/2`). Returns `ok` whether or not the
+worker queued it, and never reports whether the event was written.
 
 Returns `{error, not_found}` if no log called `LogName` is running. Raises
 `{missing_required_field, actor | action}` if a required field is missing.
@@ -135,9 +131,8 @@ Returns `{error, not_found}` if no log called `LogName` is running. Raises
 -spec log_async(log_name(), event()) -> ok | {error, term()}.
 log_async(LogName, Event0) ->
     Event = nova_audit_event:build(Event0),
-    with_log(LogName, fun(Adapter, _State, Worker, Spec) ->
-        Redacted = apply_redactor(Spec, Event),
-        dispatch_async(LogName, Worker, Adapter, Redacted)
+    with_log(LogName, fun(_Adapter, _State, Worker, Spec) ->
+        nova_audit_worker:write(Worker, apply_redactor(Spec, Event))
     end).
 
 -doc "Query the log `LogName` with default options. Same as `query/3` with empty options.".
@@ -184,28 +179,3 @@ apply_redactor(#{redactor := F}, Event) when is_function(F, 1) ->
     F(Event);
 apply_redactor(_, Event) ->
     Event.
-
-dispatch_async(LogName, Worker, Adapter, Event) ->
-    case shigoto_available() of
-        true -> shigoto_enqueue(LogName, Adapter, Event);
-        false -> nova_audit_worker:write(Worker, Event)
-    end.
-
-shigoto_available() ->
-    case code:is_loaded(shigoto) of
-        {file, _} -> true;
-        false -> false
-    end.
-
-shigoto_enqueue(LogName, Adapter, Event) ->
-    try
-        M = shigoto,
-        F = enqueue,
-        apply(M, F, [#{
-            queue => nova_audit,
-            module => nova_audit_shigoto_job,
-            args => #{log_name => LogName, adapter => Adapter, event => Event}
-        }])
-    catch
-        _:_ -> ok
-    end.
