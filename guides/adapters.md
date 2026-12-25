@@ -9,7 +9,7 @@ own process. The `State` returned at registration is opaque to
 Three sibling OTP apps ship in this umbrella:
 
 - `nova_audit` — core. Only runtime dep: `jhn_stdlib` (for UUIDv7).
-- `nova_audit_kura` — Kura/Postgres adapter. Depends on `nova_audit`. Calls into `kura_repo` and `kura_query` via runtime `erlang:function_exported/3` checks.
+- `nova_audit_kura` — Kura/Postgres adapter. Depends on `nova_audit`. Runs raw SQL through `kura_repo_worker:query/4`, checked at runtime.
 - `nova_audit_pgo` — pgo/Postgres adapter. Depends on `nova_audit`. Calls into `pgo` via runtime checks.
 
 What this means when you take a dep on `nova_audit`:
@@ -47,7 +47,7 @@ Postgres adapter via Kura.
 
 | Option   | Required | Notes                                       |
 | -------- | -------- | ------------------------------------------- |
-| `repo`   | yes      | Kura repo atom.                             |
+| `repo`   | no       | Kura repo module. Default `default`.        |
 | `table`  | no       | Default `<<"audit_events">>`.               |
 
 The consumer manages the schema via `rebar3 kura compile` migrations.
@@ -160,9 +160,9 @@ installed, use the same runtime-check pattern as `nova_audit_kura` and
 
 ```erlang
 write(Event, #handle{...}) ->
-    case erlang:function_exported(my_lib, insert, 2) of
-        true -> my_lib:insert(...);
-        false -> {error, my_lib_not_loaded}
+    case code:ensure_loaded(my_lib) of
+        {module, my_lib} -> my_lib:insert(...);
+        {error, _} -> {error, my_lib_not_loaded}
     end.
 ```
 

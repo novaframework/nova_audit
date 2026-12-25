@@ -1,7 +1,26 @@
 -module(nova_audit_sql).
 -moduledoc false.
 
--export([insert/2, select/3, page/2]).
+-export([insert/2, select/3, page/2, columns/0]).
+
+-define(COLUMNS, [
+    ~"event_id",
+    ~"schema_version",
+    ~"occurred_at",
+    ~"actor_type",
+    ~"actor_id",
+    ~"action",
+    ~"target_type",
+    ~"target_id",
+    ~"outcome",
+    ~"source",
+    ~"request_id",
+    ~"metadata"
+]).
+
+-spec columns() -> [binary()].
+columns() ->
+    ?COLUMNS.
 
 -spec insert(binary(), nova_audit:event()) -> {binary(), [term()]}.
 insert(Table, Event) ->

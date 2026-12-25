@@ -2,19 +2,23 @@
 -moduledoc """
 Kura-backed adapter for `nova_audit`.
 
-Writes events to a Postgres table via Kura. Schema is defined by the consumer
-via `rebar3 kura compile` migrations; see this module's `schema_sql/0` for
-the recommended shape.
+Writes events to a Postgres table through Kura's raw SQL API,
+`kura_repo_worker:query/4`, so no Kura schema module is needed. Schema is
+defined by the consumer via `rebar3 kura compile` migrations; see this
+module's `schema_sql/0` for the recommended shape.
 
 ## Configuration
 
 ```erlang
 #{
     adapter => nova_audit_kura,
-    repo => default,
+    repo => my_repo,
     table => audit_events
 }
 ```
+
+`repo` is the Kura repo module (default `default`); `table` defaults to
+`audit_events`.
 
 ## Hardening
 
@@ -49,39 +53,40 @@ start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
 -doc """
-Insert `Event` as one row by calling `kura_repo:insert(Repo, Table, Row)`.
+Insert `Event` as one row with a parameterised `INSERT` through
+`kura_repo_worker:query/4` on the configured repo. `metadata` is JSON-encoded.
 
-Returns that call's result unchanged, or `{error, kura_not_loaded}` if
-`kura_repo:insert/3` is not exported by a loaded module.
+Returns `ok` on insert, the error Kura returns, or `{error, kura_not_loaded}`
+if `kura_repo_worker` cannot be loaded or does not export `query/4`.
 """.
 -spec write(nova_audit:event(), #handle{}) -> ok | {error, term()}.
 write(Event, #handle{repo = Repo, table = Table}) ->
-    Row = event_to_row(Event),
-    case erlang:function_exported(kura_repo, insert, 3) of
-        true ->
-            apply(kura_repo, insert, [Repo, Table, Row]);
-        false ->
-            {error, kura_not_loaded}
+    {SQL, Params} = nova_audit_sql:insert(Table, Event),
+    case run(Repo, SQL, Params) of
+        {ok, _} -> ok;
+        {error, _} = Err -> Err
     end.
 
 -doc """
-Query by calling `kura_query:query(Repo, Table, Conditions, Limit)`.
+Select events matching `Filter`, ordered by `occurred_at` then `event_id`,
+through `kura_repo_worker:query/4`.
 
-Filter keys become equality or range conditions; `limit` defaults to 100 and
-`cursor` is ignored. Returns that call's result unchanged, or
-`{error, kura_not_loaded}` if `kura_query:query/4` is not exported by a loaded
-module.
+Paging and decoding work as in `nova_audit_pgo:query/3`: `limit` defaults to
+100, the cursor encodes the last event's `occurred_at` and `event_id`, and a
+cursor that does not decode returns `{error, invalid_cursor}`. Other errors
+are reported as in `write/2`.
 """.
 -spec query(nova_audit:filter(), nova_audit_adapter:query_opts(), #handle{}) ->
     {ok, [nova_audit:event()], nova_audit_adapter:cursor()} | {error, term()}.
 query(Filter, Opts, #handle{repo = Repo, table = Table}) ->
-    case erlang:function_exported(kura_query, query, 4) of
-        true ->
-            QFilter = filter_to_query(Filter),
-            Limit = maps:get(limit, Opts, 100),
-            apply(kura_query, query, [Repo, Table, QFilter, Limit]);
-        false ->
-            {error, kura_not_loaded}
+    case nova_audit_sql:select(Table, Filter, Opts) of
+        {ok, SQL, Params} ->
+            case run(Repo, SQL, Params) of
+                {ok, Rows} -> nova_audit_sql:page([values(R) || R <- Rows], Opts);
+                {error, _} = Err -> Err
+            end;
+        {error, _} = Err ->
+            Err
     end.
 
 -doc false.
@@ -152,46 +157,19 @@ schema_sql() ->
 
 %% Internal
 
-event_to_row(Event) ->
-    Actor = maps:get(actor, Event),
-    Target = maps:get(target, Event, undefined),
-    #{
-        event_id => maps:get(event_id, Event),
-        schema_version => maps:get(schema_version, Event, 1),
-        occurred_at => maps:get(occurred_at, Event),
-        actor_type => atom_to_binary(maps:get(type, Actor)),
-        actor_id => maps:get(id, Actor),
-        action => maps:get(action, Event),
-        target_type => target_field(Target, type),
-        target_id => target_field(Target, id),
-        outcome => atom_or_null(maps:get(outcome, Event, undefined)),
-        source => maps:get(source, Event, undefined),
-        request_id => maps:get(request_id, Event, undefined),
-        metadata => maps:get(metadata, Event, #{})
-    }.
+run(Repo, SQL, Params) ->
+    case code:ensure_loaded(kura_repo_worker) of
+        {module, M} ->
+            case erlang:function_exported(M, query, 4) of
+                true -> apply(M, query, [Repo, SQL, Params, #{keys => binary}]);
+                false -> {error, kura_not_loaded}
+            end;
+        {error, _} ->
+            {error, kura_not_loaded}
+    end.
 
-target_field(undefined, _) -> undefined;
-target_field(T, F) -> maps:get(F, T, undefined).
-
-atom_or_null(undefined) -> undefined;
-atom_or_null(A) when is_atom(A) -> atom_to_binary(A).
-
-filter_to_query(Filter) ->
-    maps:fold(
-        fun
-            (actor_id, V, Acc) -> [{actor_id, eq, V} | Acc];
-            (action, V, Acc) -> [{action, eq, V} | Acc];
-            (outcome, V, Acc) -> [{outcome, eq, atom_to_binary(V)} | Acc];
-            (target_id, V, Acc) -> [{target_id, eq, V} | Acc];
-            (target_type, V, Acc) -> [{target_type, eq, V} | Acc];
-            (request_id, V, Acc) -> [{request_id, eq, V} | Acc];
-            (occurred_after, V, Acc) -> [{occurred_at, gte, V} | Acc];
-            (occurred_before, V, Acc) -> [{occurred_at, lt, V} | Acc];
-            (_, _, Acc) -> Acc
-        end,
-        [],
-        Filter
-    ).
+values(Row) ->
+    [maps:get(Column, Row, null) || Column <- nova_audit_sql:columns()].
 
 to_binary(B) when is_binary(B) -> B;
 to_binary(A) when is_atom(A) -> atom_to_binary(A).
