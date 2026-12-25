@@ -121,10 +121,18 @@ log(LogName, Event0) ->
 Queue `Event` for writing to the log `LogName` without waiting for the
 adapter.
 
-Completes and redacts the event as `log/2` does, then sends it to the log's
-worker (see `nova_audit_worker:write/2`). Returns `ok` whether or not the
-worker queued it, and never reports whether the event was written.
+Completes and redacts the event as `log/2` does, then hands it over as the
+log spec's `async` option says:
 
+- `worker` (the default) sends it to the log's in-memory worker (see
+  `nova_audit_worker:write/2`). Returns `ok` whether or not the worker queued
+  it; the event is lost if the worker's mailbox is full or the node stops
+  before it is written.
+- `shigoto` inserts a durable shigoto job (see `m:nova_audit_shigoto_worker`).
+  Returns `ok` once the job is stored, `{error, shigoto_not_loaded}` without
+  shigoto, or `{error, Reason}` when the insert fails.
+
+Any other `async` value returns `{error, {unsupported_async, Value}}`.
 Returns `{error, not_found}` if no log called `LogName` is running. Raises
 `{missing_required_field, actor | action}` if a required field is missing.
 """.
@@ -132,7 +140,12 @@ Returns `{error, not_found}` if no log called `LogName` is running. Raises
 log_async(LogName, Event0) ->
     Event = nova_audit_event:build(Event0),
     with_log(LogName, fun(_Adapter, _State, Worker, Spec) ->
-        nova_audit_worker:write(Worker, apply_redactor(Spec, Event))
+        Redacted = apply_redactor(Spec, Event),
+        case maps:get(async, Spec, worker) of
+            worker -> nova_audit_worker:write(Worker, Redacted);
+            shigoto -> nova_audit_shigoto_worker:enqueue(LogName, Redacted, Spec);
+            Other -> {error, {unsupported_async, Other}}
+        end
     end).
 
 -doc "Query the log `LogName` with default options. Same as `query/3` with empty options.".

@@ -18,6 +18,11 @@ loaded at runtime. The dependency is optional; calls without it no-op.
 
 `result` is `ok | error | other`.
 
+`write_error` fires when the async worker's write fails, and when a
+shigoto job for a log with `async => shigoto` is discarded, with
+`reason => {discarded, Errors}`. Writes inside a shigoto job also emit
+the `[nova_audit, log, ...]` span events.
+
 `duration` is in native units; convert with `erlang:convert_time_unit/3`.
 
 ## Alarming on overflow

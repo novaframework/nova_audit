@@ -54,7 +54,7 @@ telemetry:attach(
 ```
 
 **Threshold:** ANY write error pages. Audit writes failing means events
-are being silently lost (the async worker can't retry) or your DB is
+are being silently lost (the default async worker can't retry) or your DB is
 down (synchronous writes will start failing too).
 
 ### 3. Audit-table append-only enforcement broken
@@ -162,9 +162,9 @@ surfaces to the caller of `nova_audit:log/2`.
 
 | Reason                          | Cause                              | Fix                                       |
 | ------------------------------- | ---------------------------------- | ----------------------------------------- |
-| `{kura, connection_refused}`    | DB down or netsplit                | Bring DB back up; events in async are lost |
+| `{kura, connection_refused}`    | DB down or netsplit                | Bring DB back up; events on the default async worker are lost, shigoto jobs are retried |
 | `{kura, {syntax, _}}`           | Schema drift                       | Re-apply the latest migration             |
-| `{kura, {constraint, _}}`       | Duplicate `event_id` (rare; UUIDv7 collision is essentially impossible) | Investigate; could indicate a retry loop in upstream code |
+| `{discarded, Errors}`           | A shigoto job used all its attempts | Fix the cause in `Errors`, then `shigoto:retry/1` the job |
 | `kura_not_loaded`               | Kura app not started               | Add `kura` to `applications` in your `.app.src` |
 
 If sync writes are failing, the application is rejecting the action
