@@ -8,7 +8,8 @@ newest is dropped. Drops emit `[nova_audit, overflow]` telemetry events
 so consumers can alarm.
 
 In-flight events are lost on process crash. For "must land" events use
-the synchronous `nova_audit:log/2` path.
+the synchronous `nova_audit:log/2` path, or `async => shigoto` on the log
+(see `m:nova_audit_shigoto_worker`).
 """.
 
 -behaviour(gen_server).

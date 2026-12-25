@@ -48,8 +48,11 @@ Persist one event.
 `schema_version`) and passed through the log's redactor. Called in the
 caller's process by `nova_audit:log/2`, whose return value this becomes, and
 in the worker process for async writes, where `{error, Reason}` is logged and
-reported as a `[nova_audit, write_error]` telemetry event. `State` must
-therefore be safe to use from any process.
+reported as a `[nova_audit, write_error]` telemetry event. For a log with
+`async => shigoto` it is also called from a shigoto job, which is retried on
+`{error, Reason}` and may write the same `event_id` again; ignore an
+`event_id` that is already stored. `State` must therefore be safe to use
+from any process.
 """.
 -callback write(Event :: event(), State :: term()) -> ok | {error, term()}.
 -doc """

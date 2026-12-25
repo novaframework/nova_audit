@@ -20,6 +20,7 @@ What this means when you take a dep on `nova_audit`:
 | `nova_audit` + use `nova_audit_kura` | Add `kura` to your own deps. Without it, `write/2` returns `{error, kura_not_loaded}`. |
 | `nova_audit` + use `nova_audit_pgo`  | Add `pgo` to your own deps. Without it, `write/2` returns `{error, pgo_not_loaded}`.   |
 | `nova_audit` + a custom adapter      | Whatever your adapter needs. Nothing else.                                          |
+| `nova_audit` + `async => shigoto`    | Add `shigoto` to your own deps. Without it, `log_async/2` returns `{error, shigoto_not_loaded}`. |
 
 The adapter modules ship as ~30KB of compiled `.beam` per adapter
 regardless. They sit dead in your build until you configure a log to
@@ -27,6 +28,48 @@ use them. There is no runtime cost for adapters you don't configure.
 
 If you only want the core and write your own adapter, that's the
 default — no Kura, no pgo, no transitive deps you didn't ask for.
+
+## Durable async with shigoto
+
+By default `log_async/2` hands events to an in-memory worker per log. A
+log can instead store each async event as a
+[shigoto](https://hex.pm/packages/shigoto) job:
+
+```erlang
+{nova_audit, [{logs, #{
+    app_events => #{
+        adapter => nova_audit_kura,
+        repo => my_repo,
+        async => shigoto,
+        shigoto_queue => <<"audit">>
+    }
+}}]},
+{shigoto, [
+    {repo, my_repo},
+    {workers, [nova_audit_shigoto_worker]},
+    {queues, [{<<"audit">>, 5}]}
+]}
+```
+
+| Option          | Default       | Notes                                          |
+| --------------- | ------------- | ---------------------------------------------- |
+| `async`         | `worker`      | `worker` or `shigoto`. Anything else makes `log_async/2` return `{error, {unsupported_async, Value}}`. |
+| `shigoto_queue` | shigoto's default queue | Queue the jobs go to. Run it on the nodes that have the log. |
+
+`log_async/2` then returns `ok` once shigoto has stored the job, and
+`{error, Reason}` if the insert fails, so the caller knows whether the
+event was accepted. The event is redacted before it is stored in the job
+args. `nova_audit_shigoto_worker` writes it through the log's adapter,
+and shigoto retries the job when the adapter returns `{error, _}`. A
+retried job writes the same `event_id`; the Kura and pgo adapters insert
+with `ON CONFLICT (event_id) DO NOTHING`, so a repeated write does not
+duplicate the row. A custom adapter should do the same.
+
+Jobs use shigoto's default attempts (3) and backoff.
+A job that runs out of attempts is discarded and reported as
+`[nova_audit, write_error]` with reason `{discarded, Errors}`; it stays in
+shigoto's tables until they are pruned, and `shigoto:retry/1` runs it
+again.
 
 ## `nova_audit_log`
 
@@ -53,7 +96,9 @@ Postgres adapter via Kura.
 The consumer manages the schema via `rebar3 kura compile` migrations.
 See `nova_audit_kura:schema_sql/0` for the recommended shape (UUID
 primary key, indexes on `occurred_at`, `actor_id`, `action`,
-`target_id`, `request_id`).
+`target_id`, `request_id`). Inserts use `ON CONFLICT (event_id) DO
+NOTHING`, so the table needs a primary key or unique index on
+`event_id`, and a second write of a stored `event_id` is ignored.
 
 After applying the migration, lock down updates and deletes:
 

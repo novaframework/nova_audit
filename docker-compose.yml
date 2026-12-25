@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:17
+    ports:
+      - "${NOVA_AUDIT_TEST_DB_PORT:-5558}:5432"
+    environment:
+      POSTGRES_DB: nova_audit_test
+      POSTGRES_PASSWORD: root
+      PGDATA: /var/lib/postgresql/pgdata
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "nova_audit_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 60

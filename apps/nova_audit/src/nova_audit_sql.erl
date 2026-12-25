@@ -28,7 +28,8 @@ insert(Table, Event) ->
         "INSERT INTO ", Table/binary,
         " (event_id, schema_version, occurred_at, actor_type, actor_id, "
         " action, target_type, target_id, outcome, source, request_id, metadata) "
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)"
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) "
+        "ON CONFLICT (event_id) DO NOTHING"
     >>,
     {SQL, event_to_params(Event)}.
 
@@ -201,13 +202,7 @@ row_to_event([
     maybe_put(request_id, nullable(RequestId), Base3).
 
 actor_from_row(Type, Id) ->
-    #{type => actor_type(Type), id => Id}.
-
-actor_type(~"user") -> user;
-actor_type(~"service") -> service;
-actor_type(~"system") -> system;
-actor_type(~"anonymous") -> anonymous;
-actor_type(Type) -> Type.
+    #{type => nova_audit_event:actor_type(Type), id => Id}.
 
 target_from_row(null, _) -> undefined;
 target_from_row(_, null) -> undefined;

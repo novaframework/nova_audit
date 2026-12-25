@@ -45,7 +45,9 @@ ok = nova_audit:log_async(app_events, Event).
 ```
 
 `log/2` blocks until the adapter returns. `log_async/2` returns immediately
-and hands the event to the log's worker process.
+and hands the event to the log's worker process. That worker keeps events
+in memory only; set `async => shigoto` on a log to store each async event
+as a shigoto job instead (see [Adapters](adapters.md#durable-async-with-shigoto)).
 
 ## Querying
 

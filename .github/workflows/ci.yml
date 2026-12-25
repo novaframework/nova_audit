@@ -31,4 +31,5 @@ jobs:
       enable-mutate: true
       enable-summary: true
       audit-provenance: true
+      extra-services-compose: docker-compose.yml
     secrets: inherit

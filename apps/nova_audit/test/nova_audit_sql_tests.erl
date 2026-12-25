@@ -14,3 +14,12 @@ unknown_actor_type_test() ->
 
 row(Type) ->
     [~"id", 1, 100, Type, ~"svc", ~"x", null, null, null, null, null, null].
+
+insert_ignores_stored_event_id_test() ->
+    {SQL, _} = nova_audit_sql:insert(~"audit_events", #{
+        event_id => ~"id",
+        occurred_at => 1,
+        actor => #{type => user, id => ~"a"},
+        action => ~"x"
+    }),
+    ?assertMatch({_, _}, binary:match(SQL, ~" ON CONFLICT (event_id) DO NOTHING")).

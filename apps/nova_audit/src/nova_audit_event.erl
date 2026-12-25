@@ -1,11 +1,18 @@
 -module(nova_audit_event).
 -moduledoc false.
 
--export([build/1, schema_version/0]).
+-export([build/1, schema_version/0, actor_type/1]).
 
 -define(SCHEMA_VERSION, 1).
 
 schema_version() -> ?SCHEMA_VERSION.
+
+-spec actor_type(binary()) -> user | service | system | anonymous | binary().
+actor_type(~"user") -> user;
+actor_type(~"service") -> service;
+actor_type(~"system") -> system;
+actor_type(~"anonymous") -> anonymous;
+actor_type(Type) -> Type.
 
 -spec build(map()) -> map().
 build(Event0) ->
