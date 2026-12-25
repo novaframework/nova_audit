@@ -474,7 +474,7 @@ end, no_state).
 it as a signal that something happened is precisely backwards.
 
 **Right:** alert on it, then act to prevent recurrence (raise queue,
-install shigoto, move to sync). Use it as a paging signal, not a
+move to sync). Use it as a paging signal, not a
 domain event.
 
 ## 17. Querying via `metadata` for things that should be top-level

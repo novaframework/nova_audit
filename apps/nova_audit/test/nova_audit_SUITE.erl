@@ -9,6 +9,7 @@ all() ->
     [
         log_sync_writes_via_logger_adapter,
         log_async_writes_via_worker,
+        log_async_ignores_loaded_shigoto,
         event_gets_event_id_assigned,
         event_gets_schema_version_assigned,
         event_gets_occurred_at_assigned,
@@ -85,3 +86,18 @@ sample_event() ->
     }.
 
 sample_event_no_id() -> sample_event().
+
+log_async_ignores_loaded_shigoto(_Config) ->
+    true = register(nova_audit_fake_shigoto, self()),
+    {module, shigoto} = code:ensure_loaded(shigoto),
+    try
+        ok = nova_audit:log_async(suite, sample_event()),
+        receive
+            {enqueued, _} -> ct:fail(routed_to_shigoto)
+        after 200 -> ok
+        end
+    after
+        unregister(nova_audit_fake_shigoto),
+        code:purge(shigoto),
+        code:delete(shigoto)
+    end.

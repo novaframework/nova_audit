@@ -235,8 +235,8 @@ Notes:
 - We use `log_async/2` on success — the response shouldn't wait on the
   audit write.
 - We use `log/2` on failure — for compliance the failed-login record
-  must land. If shigoto were absent and the worker queue overflowed,
-  async would drop; sync blocks until written.
+  must land. If the worker queue overflowed, async would drop; sync
+  blocks until written.
 - We never log the password. The redactor would strip it if it slipped
   into `metadata`, but the right move is to not pass it in the first
   place.
@@ -429,16 +429,11 @@ telemetry:attach(
 ).
 ```
 
-If overflow fires sustainedly, you have three options:
+If overflow fires sustainedly, you have two options:
 
 1. Raise `max_queue` in the log spec.
-2. Install `shigoto` — async events route through the durable job queue
-   instead of the in-process worker.
-3. Move sensitive events to `mode => sync` (i.e. `log/2`). They block
-   the caller but never drop.
-
-For most apps, option 2 is the right answer once you outgrow a single
-node.
+2. Move sensitive events to `log/2`. They block the caller but never
+   drop.
 
 ## 11. What we did NOT do
 

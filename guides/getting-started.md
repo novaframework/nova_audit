@@ -45,8 +45,7 @@ ok = nova_audit:log_async(app_events, Event).
 ```
 
 `log/2` blocks until the adapter returns. `log_async/2` returns immediately
-and dispatches via Shigoto if loaded, otherwise via the per-log fallback
-worker.
+and hands the event to the log's worker process.
 
 ## Querying
 

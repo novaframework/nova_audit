@@ -44,8 +44,8 @@ An object-storage-backed adapter is planned for v0.2.
 - Append-only by API contract.
 - Required: `actor`, `action`. Library auto-assigns `event_id` (UUIDv7),
   `schema_version`, and `occurred_at` (microseconds).
-- Sync (`log/2`) or async (`log_async/2`, via Shigoto if loaded else
-  per-log worker with bounded queue).
+- Sync (`log/2`) or async (`log_async/2`, via a per-log worker with a
+  bounded queue).
 - Per-log write-time `redactor` hook.
 - Query API in v0.1 with 8 filter keys (actor_id, action, occurred_after,
   occurred_before, outcome, target_id, target_type, request_id).

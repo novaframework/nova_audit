@@ -2,7 +2,7 @@
 -moduledoc """
 Per-log async worker for `nova_audit`.
 
-Backbone for `nova_audit:log_async/2` when `shigoto` is not loaded.
+Backbone for `nova_audit:log_async/2`.
 Bounded mailbox; on overflow, the oldest queued event is kept and the
 newest is dropped. Drops emit `[nova_audit, overflow]` telemetry events
 so consumers can alarm.

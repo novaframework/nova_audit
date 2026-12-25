@@ -137,7 +137,7 @@ handle_info(_, S) -> {noreply, S}.
 Required wiring inside `init/1`:
 
 1. Build your opaque adapter state (a record or map).
-2. Spawn `nova_audit_worker:start_link(Name, ?MODULE, AdapterState)` for the async fallback (used by `log_async/2` when shigoto isn't loaded).
+2. Spawn `nova_audit_worker:start_link(Name, ?MODULE, AdapterState)` for `log_async/2`.
 3. Register via `nova_audit_registry:register(Name, ?MODULE, AdapterState, WorkerPid)`.
 
 `write/2` is called from BOTH the caller's process (for sync `log/2`)
