@@ -92,11 +92,10 @@ Then harden the table. **Use admin credentials**, not your application
 role:
 
 ```erlang
-1> {ok, Stmts} = nova_audit_kura:hardening_sql(<<"audit_events">>).
-2> [io:format("~s~n", [S]) || S <- Stmts].
-REVOKE UPDATE, DELETE ON audit_events FROM PUBLIC;
--- Apply per-role grant separately, e.g.:
--- REVOKE UPDATE, DELETE ON audit_events FROM your_app_role;
+1> nova_audit_kura:hardening_sql(<<"audit_events">>).
+{ok,[<<"REVOKE UPDATE, DELETE ON audit_events FROM PUBLIC;">>,
+     <<"-- Apply per-role grant separately, e.g.:">>,
+     <<"-- REVOKE UPDATE, DELETE ON audit_events FROM your_app_role;">>]}
 ```
 
 Then in a `psql` session as the DB owner:
@@ -245,7 +244,7 @@ Notes:
 ## 6. Upload auditing
 
 ```erlang
--module(my_app_documents_handler).
+%% my_app_documents_handler.erl
 
 -export([upload/2, delete/2]).
 
@@ -387,7 +386,7 @@ quotes their request id, you pull the full trail in one call.
 A short Arizona view that streams the last 50 events:
 
 ```erlang
--module(my_app_audit_view).
+%% my_app_audit_view.erl
 -behaviour(arizona_view).
 
 -export([mount/2, render/1]).

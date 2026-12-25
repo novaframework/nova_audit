@@ -100,7 +100,7 @@ The behaviour is small:
 A minimal skeleton:
 
 ```erlang
--module(my_audit_adapter).
+%% my_audit_adapter.erl
 -behaviour(gen_server).
 -behaviour(nova_audit_adapter).
 
